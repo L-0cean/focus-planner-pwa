@@ -1,0 +1,19 @@
+{
+  "name": "专注计划清单 · Focus Planner",
+  "short_name": "专注计划",
+  "description": "离线可用、跨端 Private Gist 双向同步的个人专注计划与番茄钟 PWA",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#f4f6fb",
+  "theme_color": "#4f46e5",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
