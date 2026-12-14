@@ -9,7 +9,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" href="./icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="./icon.svg" />
-  <title>专注计划清单 · Focus Planner v3.5</title>
+  <title>专注计划清单 · Focus Planner v3.6</title>
   <style>
     :root {
       --bg: #f4f6fb;
@@ -1081,7 +1081,7 @@
         <div style="min-width:0">
           <h1 class="brand-title">
             <span class="truncate">专注计划清单</span>
-            <span class="version-chip">v3.5</span>
+            <span class="version-chip">v3.6</span>
           </h1>
           <div style="display:flex;align-items:center;gap:6px;margin-top:1px;">
             <button id="btn-sync-pill" type="button" class="sync-pill" title="点击绑定本地 JSON 文件或管理备份">
@@ -1097,6 +1097,7 @@
         <button id="btn-pip-header" type="button" class="btn-icon btn-icon-bordered" title="弹出置顶悬浮计时窗 (P)"></button>
         <button id="btn-shortcuts" type="button" class="btn-icon btn-icon-bordered hide-xs" title="快捷键说明 (?)"></button>
         <button id="btn-theme-toggle" type="button" class="btn-icon btn-icon-bordered" title="切换深色 / 浅色模式"></button>
+        <button id="btn-jump-study" type="button" class="btn btn-outline btn-sm hide-xs" title="打开 Study Forge 极速局（刷完同源自动打卡）">⚡ 学习台</button>
         <button id="btn-export-import" type="button" class="btn btn-outline btn-sm" title="本地文件直连与备份恢复">
           <span id="icon-db-slot"></span>
           <span class="hide-xs">同步/备份</span>
@@ -1725,10 +1726,17 @@
       /* =====================================================================
          1. CONSTANTS & ICONS
       ===================================================================== */
-      const DEFAULT_TITLE = '专注计划清单 · Focus Planner v3.5';
+      const DEFAULT_TITLE = '专注计划清单 · Focus Planner v3.6';
       const STORAGE_KEY = 'focus_plan_checklist_v3';
       const CLOUD_CFG_KEY = 'focus_planner_cloud_cfg_v1';
       const CLOUD_GIST_FILE = 'planner_state.json';
+      const SHARED_STUDY_CHECKIN_KEY = 'agy_study_checkin_v1';
+      const SHARED_STUDY_APPLIED_KEY = 'focus_planner_applied_study_ts_v1';
+
+      function logicalNow(prevTs) {
+        const p = typeof prevTs === 'number' && !isNaN(prevTs) ? prevTs : 0;
+        return Math.max(Date.now(), p + 1);
+      }
       const LEGACY_KEYS = ['focus_plan_checklist_v2', 'focus_plan_checklist_v1'];
       const IDB_NAME = 'focus_planner_v3_fs';
       const IDB_STORE = 'handles';
@@ -1896,21 +1904,21 @@
         const today = getTodayKey();
         return [
           {
-            id: 'task_demo_focus', title: '核心深度学习', scheduleType: 'daily',
+            id: 'task_demo_focus', isDemo: true, title: '核心深度学习', scheduleType: 'daily',
             weekdays: [0, 1, 2, 3, 4, 5, 6], startDate: today, durationDays: 7, onceDate: '', totalTarget: 1,
             weeklyTarget: 7, rhythmLabel: '', cycleStart: today, cycleOn: 2, cycleOff: 1,
             targetMinutes: 90, color: 'indigo', note: '配对 Private Gist 后将自动同步你的个人计划清单',
             subtaskMode: 'persistent', subtasks: [], archived: false, archivedAt: '', updatedAt: 0
           },
           {
-            id: 'task_demo_sleep', title: '规律作息打卡', scheduleType: 'daily',
+            id: 'task_demo_sleep', isDemo: true, title: '规律作息打卡', scheduleType: 'daily',
             weekdays: [0, 1, 2, 3, 4, 5, 6], startDate: today, durationDays: 7, onceDate: '', totalTarget: 1,
             weeklyTarget: 7, rhythmLabel: '', cycleStart: today, cycleOn: 2, cycleOff: 1,
             targetMinutes: 0, color: 'emerald', note: '早睡早起，完成后直接打卡',
             subtaskMode: 'daily', subtasks: [], archived: false, archivedAt: '', updatedAt: 0
           },
           {
-            id: 'task_demo_sport', title: '运动锻炼', scheduleType: 'quota',
+            id: 'task_demo_sport', isDemo: true, title: '运动锻炼', scheduleType: 'quota',
             weekdays: [1, 3, 5, 0], startDate: today, durationDays: 7, onceDate: '', totalTarget: 1,
             weeklyTarget: 4, rhythmLabel: '', cycleStart: today, cycleOn: 2, cycleOff: 1,
             targetMinutes: 60, color: 'rose', note: '',
@@ -1944,7 +1952,7 @@
               }
             }
           }
-          return { id: stId, text: String(st.text || ''), done, doneAt };
+          return { id: stId, text: String(st.text || ''), done, doneAt, updatedAt: typeof st.updatedAt === 'number' ? st.updatedAt : 0 };
         });
 
         return Object.assign({
@@ -1990,8 +1998,9 @@
         lastExportedAt: 0,
         changesSinceExport: 0,
         tasks: createDefaultTasks(),
-        deletedTasksMeta: {}, // { [taskId]: { title, color } }
-        logs: {},             // { [dateKey]: { [taskId]: { completed, skipped, overrideMinutes, elapsedSeconds, pomoCount, subtasksDone } } }
+        deletedTasksMeta: {}, // { [taskId]: { title, color, deletedAt } }
+        deletedSessionIds: {}, // { [sessionId]: deletedAt }
+        logs: {},             // { [dateKey]: { [taskId]: { completed, skipped, overrideMinutes, elapsedSeconds, pomoCount, subtasksDone, updatedAt, manualElapsedAt } } }
         sessions: {},         // { [dateKey]: [ { id, taskId, startAt, endAt, durationSec, source } ] }
         dailyNotes: {},
         dailyNotesMeta: {},
@@ -2082,10 +2091,10 @@
             elapsedSeconds: 0,
             pomoCount: 0,
             subtasksDone: {},
-            updatedAt: Date.now()
+            updatedAt: logicalNow(0)
           };
         } else {
-          state.logs[dateKey][taskId].updatedAt = Date.now();
+          state.logs[dateKey][taskId].updatedAt = logicalNow(state.logs[dateKey][taskId].updatedAt);
         }
         return state.logs[dateKey][taskId];
       }
@@ -2140,6 +2149,8 @@
           if (st) {
             st.done = !!checked;
             st.doneAt = checked ? dateKey : '';
+            st.updatedAt = logicalNow(st.updatedAt);
+            task.updatedAt = logicalNow(task.updatedAt);
           }
         } else {
           const log = ensureLog(dateKey, task.id);
@@ -2159,6 +2170,7 @@
           updatedAt: state.updatedAt,
           tasks: state.tasks,
           deletedTasksMeta: state.deletedTasksMeta,
+          deletedSessionIds: state.deletedSessionIds,
           logs: state.logs,
           sessions: state.sessions,
           dailyNotes: state.dailyNotes,
@@ -2189,6 +2201,8 @@
         }
         state.deletedTasksMeta = parsed.deletedTasksMeta && typeof parsed.deletedTasksMeta === 'object'
           ? parsed.deletedTasksMeta : {};
+        state.deletedSessionIds = parsed.deletedSessionIds && typeof parsed.deletedSessionIds === 'object'
+          ? parsed.deletedSessionIds : {};
         // Clean empty zombie logs on import/migration
         state.logs = {};
         Object.keys(legacyLogs).forEach(dk => {
@@ -2208,7 +2222,8 @@
                 elapsedSeconds: Math.max(0, Math.floor(Number(l.elapsedSeconds) || 0)),
                 pomoCount: Math.max(0, Math.floor(Number(l.pomoCount) || 0)),
                 subtasksDone: (l.subtasksDone && typeof l.subtasksDone === 'object') ? l.subtasksDone : {},
-                updatedAt: typeof l.updatedAt === 'number' ? l.updatedAt : (typeof parsed.updatedAt === 'number' ? parsed.updatedAt : 0)
+                updatedAt: typeof l.updatedAt === 'number' ? l.updatedAt : (typeof parsed.updatedAt === 'number' ? parsed.updatedAt : 0),
+                manualElapsedAt: typeof l.manualElapsedAt === 'number' ? l.manualElapsedAt : 0
               };
             }
           });
@@ -2285,7 +2300,7 @@
 
       function saveState(opts) {
         const options = opts || {};
-        state.updatedAt = Date.now();
+        state.updatedAt = logicalNow(state.updatedAt);
         if (!options.silentExportCounter) state.changesSinceExport = (state.changesSinceExport || 0) + 1;
 
         const payload = buildExportPayload();
@@ -2317,6 +2332,7 @@
       let cloudCfg = { gistId: '', token: '', lastSyncAt: 0, dirty: false };
       let cloudStatus = 'idle'; // 'idle' | 'syncing' | 'synced' | 'error'
       let cloudPushTimer = null;
+      let cloudInFlight = false;
 
       function loadCloudCfg() {
         try {
@@ -2338,6 +2354,29 @@
         return fallback || 0;
       }
 
+      function isDemoTaskObj(t) {
+        return !!(t && (t.isDemo || (typeof t.id === 'string' && t.id.startsWith('task_demo_'))));
+      }
+
+      function mergeSubtasksList(subA, subB, tA, tB) {
+        const mapA = {};
+        (subA || []).forEach(s => { if (s && s.id) mapA[s.id] = s; });
+        const mapB = {};
+        (subB || []).forEach(s => { if (s && s.id) mapB[s.id] = s; });
+        const primary = tB > tA ? (subB || []) : (subA || []);
+        const secondary = tB > tA ? (subA || []) : (subB || []);
+        const ordered = Array.from(new Set([...primary.map(s => s.id), ...secondary.map(s => s.id)]));
+        return ordered.map(id => {
+          const sa = mapA[id];
+          const sb = mapB[id];
+          if (sa && !sb) return sa;
+          if (sb && !sa) return sb;
+          const ua = sa.updatedAt || tA;
+          const ub = sb.updatedAt || tB;
+          return ub > ua ? sb : sa;
+        }).filter(Boolean);
+      }
+
       function mergePlannerPayloads(localP, remoteP) {
         if (!remoteP || typeof remoteP !== 'object') return localP;
         if (!localP || typeof localP !== 'object') return remoteP;
@@ -2345,7 +2384,14 @@
         const tRem = typeof remoteP.updatedAt === 'number' ? remoteP.updatedAt : 0;
         const remNewerRoot = tRem > tLoc;
 
-        // 1. Deleted tasks meta (preserve newest deletedAt)
+        // 0. Strip public demo starter tasks automatically if EITHER side has real user tasks!
+        const hasRealLocal = (localP.tasks || []).some(t => !isDemoTaskObj(t));
+        const hasRealRemote = (remoteP.tasks || []).some(t => !isDemoTaskObj(t));
+        const dropDemos = hasRealLocal || hasRealRemote;
+        const locTasksClean = dropDemos ? (localP.tasks || []).filter(t => !isDemoTaskObj(t)) : (localP.tasks || []);
+        const remTasksClean = dropDemos ? (remoteP.tasks || []).filter(t => !isDemoTaskObj(t)) : (remoteP.tasks || []);
+
+        // 1. Deleted tasks meta & deletedSessionIds (preserve newest tombstones)
         const delMeta = Object.assign({}, localP.deletedTasksMeta || {});
         Object.keys(remoteP.deletedTasksMeta || {}).forEach(id => {
           const a = delMeta[id];
@@ -2354,30 +2400,35 @@
             delMeta[id] = Object.assign({}, a || {}, b);
           }
         });
+        const delSess = Object.assign({}, localP.deletedSessionIds || {});
+        Object.keys(remoteP.deletedSessionIds || {}).forEach(sid => {
+          delSess[sid] = Math.max(delSess[sid] || 0, remoteP.deletedSessionIds[sid] || 0);
+        });
 
-        // 2. Tasks merge by id (respecting deletion timestamp & newer updatedAt)
+        // 2. Tasks merge by id + subtask-level (id + updatedAt) merge
         const locMap = {};
-        (localP.tasks || []).forEach(t => { locMap[t.id] = t; });
+        locTasksClean.forEach(t => { locMap[t.id] = t; });
         const remMap = {};
-        (remoteP.tasks || []).forEach(t => { remMap[t.id] = t; });
-        const primaryOrder = remNewerRoot
-          ? (remoteP.tasks || []).map(t => t.id)
-          : (localP.tasks || []).map(t => t.id);
-        const secondaryOrder = remNewerRoot
-          ? (localP.tasks || []).map(t => t.id)
-          : (remoteP.tasks || []).map(t => t.id);
+        remTasksClean.forEach(t => { remMap[t.id] = t; });
+        const primaryOrder = remNewerRoot ? remTasksClean.map(t => t.id) : locTasksClean.map(t => t.id);
+        const secondaryOrder = remNewerRoot ? locTasksClean.map(t => t.id) : remTasksClean.map(t => t.id);
         const orderedIds = Array.from(new Set([...primaryOrder, ...secondaryOrder]));
         const mergedTasks = [];
         orderedIds.forEach(id => {
           const ta = locMap[id];
           const tb = remMap[id];
-          const bestTask = (() => {
-            if (ta && !tb) return ta;
-            if (tb && !ta) return tb;
+          let bestTask = null;
+          if (ta && !tb) bestTask = ta;
+          else if (tb && !ta) bestTask = tb;
+          else if (ta && tb) {
             const ua = ta.updatedAt || tLoc;
             const ub = tb.updatedAt || tRem;
-            return ub > ua ? tb : ta;
-          })();
+            const base = ub > ua ? tb : ta;
+            bestTask = Object.assign({}, base, {
+              subtasks: mergeSubtasksList(ta.subtasks, tb.subtasks, ua, ub),
+              updatedAt: Math.max(ua, ub)
+            });
+          }
           if (!bestTask) return;
           const del = delMeta[id];
           const taskTs = bestTask.updatedAt || (bestTask === tb ? tRem : tLoc);
@@ -2387,7 +2438,7 @@
           mergedTasks.push(bestTask);
         });
 
-        // 3. Sessions merge: union by session id per dateKey (zero lost focus records!)
+        // 3. Sessions merge: union by id while respecting deletedSessionIds tombstones!
         const mergedSessions = {};
         const allSessDays = new Set([
           ...Object.keys(localP.sessions || {}),
@@ -2395,13 +2446,13 @@
         ]);
         allSessDays.forEach(dk => {
           const byId = {};
-          ((localP.sessions && localP.sessions[dk]) || []).forEach(s => { if (s && s.id) byId[s.id] = s; });
-          ((remoteP.sessions && remoteP.sessions[dk]) || []).forEach(s => { if (s && s.id && !byId[s.id]) byId[s.id] = s; });
+          ((localP.sessions && localP.sessions[dk]) || []).forEach(s => { if (s && s.id && !delSess[s.id]) byId[s.id] = s; });
+          ((remoteP.sessions && remoteP.sessions[dk]) || []).forEach(s => { if (s && s.id && !delSess[s.id] && !byId[s.id]) byId[s.id] = s; });
           const list = Object.values(byId).sort((x, y) => (x.startAt || 0) - (y.startAt || 0));
           if (list.length > 0) mergedSessions[dk] = list;
         });
 
-        // 4. Logs merge per (dateKey, taskId)
+        // 4. Logs merge per (dateKey, taskId) WITHOUT blind Math.max duration poisoning!
         const mergedLogs = {};
         const allLogDays = new Set([
           ...Object.keys(localP.logs || {}),
@@ -2412,24 +2463,41 @@
           const lb = (remoteP.logs && remoteP.logs[dk]) || {};
           const tids = new Set([...Object.keys(la), ...Object.keys(lb)]);
           tids.forEach(tid => {
+            if (dropDemos && tid.startsWith('task_demo_')) return;
             const a = la[tid];
             const b = lb[tid];
+            const taskSessions = (mergedSessions[dk] || []).filter(s => s.taskId === tid);
+            const hasSess = taskSessions.length > 0;
+            const sessSum = Math.max(0, taskSessions.reduce((acc, s) => acc + (Number(s.durationSec) || 0), 0));
             let chosen;
-            if (!a) chosen = Object.assign({}, b);
-            else if (!b) chosen = Object.assign({}, a);
-            else {
+            if (!a) {
+              chosen = Object.assign({}, b);
+              if (hasSess) chosen.elapsedSeconds = sessSum;
+            } else if (!b) {
+              chosen = Object.assign({}, a);
+              if (hasSess) chosen.elapsedSeconds = sessSum;
+            } else {
               const ua = a.updatedAt || tLoc;
               const ub = b.updatedAt || tRem;
               const newer = ub > ua ? b : a;
               const older = ub > ua ? a : b;
-              const sessSec = (mergedSessions[dk] || [])
-                .filter(s => s.taskId === tid)
-                .reduce((acc, s) => acc + (Number(s.durationSec) || 0), 0);
+              // Respect explicit manual adjustment or session deletions instead of blind Math.max!
+              const ma = a.manualElapsedAt || 0;
+              const mb = b.manualElapsedAt || 0;
+              let resolvedSec;
+              if (ma || mb) {
+                resolvedSec = mb > ma ? (b.elapsedSeconds || 0) : (a.elapsedSeconds || 0);
+              } else if (hasSess) {
+                resolvedSec = sessSum;
+              } else {
+                resolvedSec = newer.elapsedSeconds || 0;
+              }
               chosen = Object.assign({}, older, newer, {
-                elapsedSeconds: Math.max(a.elapsedSeconds || 0, b.elapsedSeconds || 0, sessSec),
+                elapsedSeconds: Math.max(0, Math.floor(resolvedSec)),
                 pomoCount: Math.max(a.pomoCount || 0, b.pomoCount || 0),
                 subtasksDone: Object.assign({}, older.subtasksDone || {}, newer.subtasksDone || {}),
-                updatedAt: Math.max(ua, ub)
+                updatedAt: Math.max(ua, ub),
+                manualElapsedAt: Math.max(ma, mb)
               });
             }
             if (!mergedLogs[dk]) mergedLogs[dk] = {};
@@ -2468,8 +2536,9 @@
         return {
           schemaVersion: 3,
           updatedAt: Math.max(tLoc, tRem),
-          tasks: mergedTasks.length ? mergedTasks : (localP.tasks || remoteP.tasks || []),
+          tasks: mergedTasks.length ? mergedTasks : (locTasksClean.length ? locTasksClean : remTasksClean),
           deletedTasksMeta: delMeta,
+          deletedSessionIds: delSess,
           logs: mergedLogs,
           sessions: mergedSessions,
           dailyNotes: mergedDailyNotes,
@@ -2496,11 +2565,14 @@
 
       function scheduleCloudPush() {
         clearTimeout(cloudPushTimer);
-        cloudPushTimer = setTimeout(() => { pushToCloudGist(true); }, 1800);
+        // 6s debounce prevents rapid GitHub Gist commit spam & secondary rate limits
+        cloudPushTimer = setTimeout(() => { pushToCloudGist(true); }, 6000);
       }
 
       async function pushToCloudGist(silent) {
-        if (!cloudCfg.gistId || !cloudCfg.token) return false;
+        if (!cloudCfg.gistId || !cloudCfg.token || cloudInFlight) return false;
+        clearTimeout(cloudPushTimer);
+        cloudInFlight = true;
         cloudStatus = 'syncing';
         renderSyncUI();
         try {
@@ -2520,11 +2592,13 @@
           cloudCfg.dirty = false;
           cloudCfg.lastSyncAt = Date.now();
           cloudStatus = 'synced';
+          cloudInFlight = false;
           saveCloudCfg();
           renderSyncUI();
           if (!silent) showToast('☁️ 计划与专注数据已上传至 Private Gist');
           return true;
         } catch (err) {
+          cloudInFlight = false;
           cloudStatus = 'error';
           renderSyncUI();
           if (!silent) showToast('云端上传失败（已暂存本地）：' + (err.message || '网络异常'));
@@ -2533,7 +2607,9 @@
       }
 
       async function pullFromCloudGist(silent) {
-        if (!cloudCfg.gistId || !cloudCfg.token) return false;
+        if (!cloudCfg.gistId || !cloudCfg.token || cloudInFlight) return false;
+        clearTimeout(cloudPushTimer); // Cancel any stale timer before pulling!
+        cloudInFlight = true;
         cloudStatus = 'syncing';
         renderSyncUI();
         try {
@@ -2572,6 +2648,7 @@
             needPush = true;
           }
 
+          cloudInFlight = false;
           if (needPush) {
             await pushToCloudGist(true);
           } else {
@@ -2584,11 +2661,37 @@
           if (!silent) showToast('☁️ 已完成 Private Gist 双向同步');
           return true;
         } catch (err) {
+          cloudInFlight = false;
           cloudStatus = 'error';
           renderSyncUI();
           if (!silent) showToast('云端拉取失败：' + (err.message || '网络异常'));
           return false;
         }
+      }
+
+      /** Zero-request same-origin check-in bridge from Study Forge PWA */
+      function consumeStudyHubCheckin() {
+        try {
+          const raw = localStorage.getItem(SHARED_STUDY_CHECKIN_KEY);
+          if (!raw) return;
+          const ev = JSON.parse(raw);
+          if (!ev || ev.date !== getTodayKey() || !ev.ts) return;
+          const appliedTs = Number(localStorage.getItem(SHARED_STUDY_APPLIED_KEY) || 0);
+          if (ev.ts <= appliedTs) return;
+
+          const activeTasks = getActiveTasks();
+          const studyTask = activeTasks.find(t => t.id === 'task_project')
+            || activeTasks.find(t => /项目|学习|面试|简历/.test(t.title));
+          if (studyTask) {
+            const log = ensureLog(ev.date, studyTask.id);
+            log.completed = true;
+            log.skipped = false;
+            localStorage.setItem(SHARED_STUDY_APPLIED_KEY, String(ev.ts));
+            saveState();
+            renderAll();
+            showToast(`⚡ 已联动 Study Forge（完成 ${ev.count || 8} 题），自动勾选「${studyTask.title}」`);
+          }
+        } catch { /* ignore */ }
       }
 
       function checkCloudUrlPairing() {
@@ -3070,6 +3173,8 @@
         log.elapsedSeconds = newSec;
         const now = Date.now();
         recordSessionEntry(dateKey, taskId, now, now, delta, 'adjust');
+        const log = ensureLog(dateKey, taskId);
+        log.manualElapsedAt = logicalNow(log.manualElapsedAt);
         pruneEmptyLog(dateKey, taskId);
         saveState();
       }
@@ -3081,8 +3186,10 @@
         if (idx === -1) return;
         const removed = list.splice(idx, 1)[0];
         if (list.length === 0) delete state.sessions[dateKey];
+        state.deletedSessionIds[sessionId] = logicalNow(state.deletedSessionIds[sessionId]);
         const log = ensureLog(dateKey, removed.taskId);
         log.elapsedSeconds = Math.max(0, (log.elapsedSeconds || 0) - removed.durationSec);
+        log.manualElapsedAt = logicalNow(log.manualElapsedAt);
         pruneEmptyLog(dateKey, removed.taskId);
         saveState();
       }
@@ -5185,6 +5292,15 @@
         renderTimerUI();
       });
       document.getElementById('btn-new-task').addEventListener('click', () => openTaskModal(null));
+      const jumpStudyBtn = document.getElementById('btn-jump-study');
+      if (jumpStudyBtn) {
+        jumpStudyBtn.addEventListener('click', () => {
+          const url = window.location.hostname.endsWith('github.io')
+            ? '../v4-study-hub/#mode=blitz'
+            : 'https://L-0cean.github.io/v4-study-hub/#mode=blitz';
+          window.open(url, '_blank');
+        });
+      }
       document.getElementById('btn-export-import').addEventListener('click', () => { renderSyncUI(); document.getElementById('backup-modal').classList.remove('hidden'); });
       document.getElementById('btn-sync-pill').addEventListener('click', () => { renderSyncUI(); document.getElementById('backup-modal').classList.remove('hidden'); });
       document.getElementById('btn-shortcuts').addEventListener('click', () => document.getElementById('shortcuts-modal').classList.remove('hidden'));
@@ -6227,13 +6343,27 @@
         }
       });
 
-      // Visibility wakeup (zero timer drift + auto-pull cloud sync on mobile/desktop resume!)
+      // Visibility wakeup & background flush + same-origin study check-in
       document.addEventListener('visibilitychange', () => {
-        if (!document.hidden) {
+        if (document.hidden) {
+          if (cloudCfg.gistId && cloudCfg.token && cloudCfg.dirty) pushToCloudGist(true);
+        } else {
           if (state.activeTimer.running) timerTick();
+          consumeStudyHubCheckin();
           if (cloudCfg.gistId && cloudCfg.token) pullFromCloudGist(true);
         }
       });
+      window.addEventListener('pagehide', () => {
+        if (cloudCfg.gistId && cloudCfg.token && cloudCfg.dirty) pushToCloudGist(true);
+      });
+      try {
+        if (typeof BroadcastChannel !== 'undefined') {
+          const hubCh = new BroadcastChannel('agy_hub_sync');
+          hubCh.onmessage = (ev) => {
+            if (ev.data && ev.data.type === 'STUDY_CHECKIN') consumeStudyHubCheckin();
+          };
+        }
+      } catch { /* ignore */ }
 
       // Midnight roll-over watcher (keeps "今天" accurate if kept open overnight)
       setInterval(() => {
@@ -6277,6 +6407,7 @@
       }
 
       renderAll();
+      consumeStudyHubCheckin();
       initSavedFileHandle();
       if (cloudCfg.gistId && cloudCfg.token) {
         pullFromCloudGist(!cloudPairedFromUrl);

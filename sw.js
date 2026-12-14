@@ -1,4 +1,5 @@
-const CACHE_NAME = 'focus-planner-pwa-v3.5.0';
+const CACHE_PREFIX = 'focus-planner-pwa-';
+const CACHE_NAME = 'focus-planner-pwa-v3.6.0';
 const ASSETS = ['./', './index.html', './manifest.json', './icon.svg'];
 
 self.addEventListener('install', (e) => {
@@ -6,9 +7,12 @@ self.addEventListener('install', (e) => {
 });
 
 self.addEventListener('activate', (e) => {
+  // Strictly scoped by CACHE_PREFIX so sibling PWAs on github.io are NEVER wiped!
   e.waitUntil(
     caches.keys()
-      .then((ks) => Promise.all(ks.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
+      .then((ks) => Promise.all(
+        ks.filter((k) => k.startsWith(CACHE_PREFIX) && k !== CACHE_NAME).map((k) => caches.delete(k))
+      ))
       .then(() => self.clients.claim())
   );
 });
