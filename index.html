@@ -3173,7 +3173,6 @@
         log.elapsedSeconds = newSec;
         const now = Date.now();
         recordSessionEntry(dateKey, taskId, now, now, delta, 'adjust');
-        const log = ensureLog(dateKey, taskId);
         log.manualElapsedAt = logicalNow(log.manualElapsedAt);
         pruneEmptyLog(dateKey, taskId);
         saveState();
